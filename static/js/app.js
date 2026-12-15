@@ -2,10 +2,12 @@
 'use strict';
 const $ = (q, root=document) => root.querySelector(q);
 const state = {csrf:'',user:null,games:{},pending:null,stats:null,google_enabled:false,local_mail:false};
-let routeVersion=0, noticeTimer, gameLoader=null, currentGame='sudoku';
+let routeVersion=0, noticeTimer, gameLoader=null, currentGame='sudoku', shortsObserver=null;
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const date = s => new Date(s*1000).toLocaleDateString(undefined,{month:'short',day:'numeric'});
 const when = s => {const d=new Date(s*1000),now=new Date();return d.toDateString()===now.toDateString()?'Today':date(s);};
+function pauseAllVideos(){document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch{}});}
+function cleanupMedia(){if(shortsObserver){shortsObserver.disconnect();shortsObserver=null;}pauseAllVideos();}
 function notify(message){const el=$('#notice');el.textContent=message;el.hidden=false;clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>el.hidden=true,7000);}
 async function api(path, body, method='POST'){
   let res;
@@ -21,14 +23,13 @@ function brand(){return '<a class="brand" href="/dashboard" data-link><img src="
 function footer(auth=false){return `<footer class="footer ${auth?'auth-footer':''}"><span>Infinitrix / Browser arcade</span><div class="row"><a href="/terms" data-link>Terms of Service</a><a href="/privacy" data-link>Privacy Policy</a></div></footer>`;}
 function preview(game){
   const labels={sudoku:'1 2 3',word:'Aa',pokemon:'Guess'};if(labels[game])return '<span class="preview"><span class="mini-text">'+labels[game]+'</span></span>';
-
   const head='<svg viewBox="0 0 120 76" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">';
-  const shapes={snake:'<path d="M19 51h42V32h24" stroke-width="9"/><rect x="83" y="26" width="12" height="12" fill="currentColor"/><rect x="91" y="50" width="6" height="6" fill="currentColor" stroke="none"/>',memory:'<rect x="19" y="10" width="22" height="24"/><rect x="49" y="10" width="22" height="24" fill="currentColor"/><rect x="79" y="10" width="22" height="24"/><rect x="19" y="42" width="22" height="24" fill="currentColor"/><rect x="49" y="42" width="22" height="24"/><rect x="79" y="42" width="22" height="24" fill="currentColor"/>','tic-tac-toe':'<path d="M40 6v64M80 6v64M10 27h100M10 49h100M15 8l16 16m0-16L15 24M85 54l16 16m0-16L85 70"/><circle cx="60" cy="38" r="9"/><circle cx="95" cy="16" r="9"/>',trivia:'<text x="60" y="58" text-anchor="middle" fill="currentColor" stroke="none" font-size="60" font-family="Arial">?</text>',typing:'<path d="M12 18h96v43H12zM12 32h96M12 46h96M28 18v28M44 18v28M60 18v28M76 18v28M92 18v28M33 55h54"/>'};
+  const shapes={snake:'<path d="M19 51h42V32h24" stroke-width="9"/><rect x="83" y="26" width="12" height="12" fill="currentColor"/><rect x="91" y="50" width="6" height="6" fill="currentColor" stroke="none"/>',memory:'<rect x="19" y="10" width="22" height="24"/><rect x="49" y="10" width="22" height="24" fill="currentColor"/><rect x="79" y="10" width="22" height="24"/><rect x="19" y="42" width="22" height="24" fill="currentColor"/><rect x="49" y="42" width="22" height="24" fill="currentColor"/><rect x="79" y="42" width="22" height="24" fill="currentColor"/>','tic-tac-toe':'<path d="M40 6v64M80 6v64M10 27h100M10 49h100M15 8l16 16m0-16L15 24M85 54l16 16m0-16L85 70"/><circle cx="60" cy="38" r="9"/><circle cx="95" cy="16" r="9"/>',trivia:'<text x="60" y="58" text-anchor="middle" fill="currentColor" stroke="none" font-size="60" font-family="Arial">?</text>',typing:'<path d="M12 18h96v43H12zM12 32h96M12 46h96M28 18v28M44 18v28M60 18v28M76 18v28M92 18v28M33 55h54"/>'};
   return `<span class="preview">${head}${shapes[game]||shapes.snake}</svg></span>`;
 }
 function shell(title,section,content){
   const path=location.pathname;
-  return `<div class="shell"><aside class="sidebar">${brand()}<nav class="nav" aria-label="Main navigation">${[['Dashboard','/dashboard'],['Games','/games'],['Arcade extras','/arcade'],['Leaderboard','/leaderboard'],['Profile','/profile'],['Settings','/settings']].map(([name,url])=>`<a href="${url}" data-link ${path===url?'aria-current="page"':''}>${name}</a>`).join('')}</nav><div class="sidebar-bottom"><button id="logout">Log out</button><p>Reduced motion: ${state.user.settings.reduced_motion?'On':'Off'}</p></div></aside><div class="workspace"><header class="topbar"><button class="sound-control" id="toggle-sound" aria-pressed="${state.user.settings.sound}">Sound: ${state.user.settings.sound?'on':'off'}</button><span>${esc(section)} / ${esc(title)}</span><div class="row"><a href="/profile" data-link>${esc(state.user.display_name)}</a><button class="link-button" id="mobile-logout">Log out</button></div></header><main id="main" class="content" tabindex="-1">${content}</main>${footer()}</div></div>`;
+  return `<div class="shell"><aside class="sidebar">${brand()}<nav class="nav" aria-label="Main navigation">${[['Dashboard','/dashboard'],['Games','/games'],['Arcade extras','/arcade'],['Media','/media'],['Leaderboard','/leaderboard'],['Profile','/profile'],['Settings','/settings']].map(([name,url])=>`<a href="${url}" data-link ${path===url?'aria-current="page"':''}>${name}</a>`).join('')}</nav><div class="sidebar-bottom"><button id="logout">Log out</button><p>Reduced motion: ${state.user.settings.reduced_motion?'On':'Off'}</p></div></aside><div class="workspace"><header class="topbar"><button class="sound-control" id="toggle-sound" aria-pressed="${state.user.settings.sound}">Sound: ${state.user.settings.sound?'on':'off'}</button><span>${esc(section)} / ${esc(title)}</span><div class="row"><a href="/profile" data-link>${esc(state.user.display_name)}</a><button class="link-button" id="mobile-logout">Log out</button></div></header><main id="main" class="content" tabindex="-1">${content}</main>${footer()}</div></div>`;
 }
 function authShell(content){return `<header class="auth-header">${brand()}<span class="muted">Browser arcade</span></header><main class="auth-layout" id="main"><section class="auth-story"><h1>Our games.<br>Yours to play.</h1><p class="muted">Play, build your records, and find your next challenge.</p><div class="preview-strip">${preview('sudoku')}${preview('memory')}${preview('word')}</div><p class="quiet">Switch off. Focus on play.</p></section><section class="auth-form">${content}</section></main>${footer(true)}`;}
 const field=(label,name,type='text',placeholder='',extra='')=>`<div><label for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" placeholder="${esc(placeholder)}" ${extra} required></div>`;
@@ -73,7 +74,7 @@ function changePassword(){modal('Change password',`<form data-api="change-passwo
 function changeEmail(){modal('Change email',`<p class="hint">We will send a code to the new address. Your email changes only after verification.</p><form data-api="change-email">${field('New email','email','email','you@example.com','autocomplete="email"')}${field('Current password','password','password','','autocomplete="current-password"')}${formError}<button class="primary">Send verification code</button></form>`);}
 function deleteAccount(){modal('Delete your account?',`<p>This permanently deletes your account and saved results from the live database.</p>${!state.user.has_password?'<p class="hint">Google-only accounts: <a href="/auth/google?link=true">verify Google</a> first, then return here within five minutes.</p>':''}<form data-api="delete-account">${field('Type DELETE to confirm','confirmation','text','DELETE','pattern="DELETE"')}${state.user.has_password?field('Current password','password','password','','autocomplete="current-password"'):''}${formError}<button class="danger">Permanently delete account</button></form>`);}
 function bindForms(root=document){root.querySelectorAll('form[data-api]').forEach(form=>form.onsubmit=async event=>{event.preventDefault();const error=$('[data-error]',form),button=$('button[type=submit],button.primary,button.danger',form);error.hidden=true;button.disabled=true;try{const d=await api(form.dataset.api,Object.fromEntries(new FormData(form)));await session();$('#modal').close();if(d.message)notify(d.message);if(d.next)go(d.next);else render();}catch(e){error.textContent=e.message;error.hidden=false;}finally{button.disabled=false;}});}
-function bind(){bindForms();for(const id of ['logout','mobile-logout'])if(document.getElementById(id))document.getElementById(id).onclick=async()=>{try{await api('logout',{});await session();go('/login');}catch(e){notify(e.message);}};
+function bind(){bindForms();for(const id of ['logout','mobile-logout'])if(document.getElementById(id))document.getElementById(id).onclick=async()=>{try{cleanupMedia();await api('logout',{});await session();go('/login');}catch(e){notify(e.message);}};
   if($('#resend'))$('#resend').onclick=async e=>{e.target.disabled=true;try{const d=await api('resend',{});await session();notify(d.message);}catch(err){notify(err.message);}finally{e.target.disabled=false;}};
   if($('#top-game')){$('#top-game').onchange=e=>smallLeaderboard(e.target.value);smallLeaderboard();}
   if($('#rank-game')){$('#rank-game').onchange=e=>{rankGame=e.target.value;loadRankings();};document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{rankPeriod=b.dataset.period;document.querySelectorAll('[data-period]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));loadRankings();});loadRankings();}
@@ -86,11 +87,12 @@ function bind(){bindForms();for(const id of ['logout','mobile-logout'])if(docume
   }
   if(location.pathname==='/games')bindGames();
 }
-function go(path){$('#modal').close();history.pushState({},'',path);render();}
-window.addEventListener('popstate',()=>{if(window.arcadeLeave)window.arcadeLeave();render();});
-document.addEventListener('click',e=>{const a=e.target.closest('a[data-link]');if(a&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.button===0){e.preventDefault();if(window.arcadeLeave)window.arcadeLeave();go(a.getAttribute('href'));}if(e.target.id==='retry-rank')loadRankings();});
+function go(path){cleanupMedia();$('#modal').close();history.pushState({},'',path);render();}
+window.addEventListener('popstate',()=>{cleanupMedia();if(window.arcadeLeave)window.arcadeLeave();render();});
+document.addEventListener('click',e=>{const a=e.target.closest('a[data-link]');if(a&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&e.button===0){e.preventDefault();cleanupMedia();if(window.arcadeLeave)window.arcadeLeave();go(a.getAttribute('href'));}if(e.target.id==='retry-rank')loadRankings();});
 async function render(){
   const version=++routeVersion,path=location.pathname;
+  cleanupMedia();
   if(window.arcadeLeave)window.arcadeLeave();
   document.title=(path.split('/')[1]||'Infinitrix').replaceAll('-',' ')+' / Infinitrix';
   const legalKey=path.slice(1);
@@ -104,13 +106,13 @@ async function render(){
     if(['/dashboard','/profile','/games'].includes(path))state.stats=await api('stats');
     if(version!==routeVersion)return;
     let content;
-    if(path==='/dashboard')content=dashboard();else if(path==='/profile')content=profileView();else if(path==='/settings')content=settingsView();else if(path==='/leaderboard')content=leaderboardView();else if(path==='/arcade'){content=extrasView();}else if(path==='/games'){
+    if(path==='/dashboard')content=dashboard();else if(path==='/profile')content=profileView();else if(path==='/settings')content=settingsView();else if(path==='/leaderboard')content=leaderboardView();else if(path==='/arcade'){content=extrasView();}else if(path==='/media'){content=shortsView();}else if(path==='/games'){
       const query=new URLSearchParams(location.search).get('game');if(query&&state.games[query])currentGame=query;content=gamesView();
     }else if(path.startsWith('/players/')){
       try{const p=await api('players/'+encodeURIComponent(decodeURIComponent(path.split('/')[2])));content=shell('Player profile','Community',`<h1>${esc(p.display_name)}</h1><p class="accent">@${esc(p.username)}</p><p class="muted">Joined ${date(p.created_at)}</p><p>This player shares their profile identity. Game records remain private.</p><a class="button" href="/leaderboard" data-link>Back to leaderboard</a>`);}catch(e){content=shell('Player profile','Community',`<h1>This profile is private.</h1><p class="muted">${esc(e.message)}</p><a class="button" href="/leaderboard" data-link>Back to leaderboard</a>`);}
     }else content=shell('Page not found','Arcade','<h1>Page not found.</h1><a href="/dashboard" class="button" data-link>Go to dashboard</a>');
-    if(version!==routeVersion)return;$('#app').innerHTML=content;bind();window.scrollTo(0,0);
-  }catch(e){if(version!==routeVersion)return;$('#app').innerHTML=shell('Connection','Arcade',`<h1>Could not load this page.</h1><p class="error">${esc(e.message)}</p><button id="retry-page">Try again</button>`);bind();$('#retry-page').onclick=render;}
+    if(version!==routeVersion)return;$('#app').innerHTML=content;bind();if(path==='/media')initShortsFeed();window.scrollTo(0,0);
+  }catch(e){if(version!==routeVersion)return;$('#app').innerHTML=shell('Connection','Arcade',`<h1>Could not load this page.</h1><p class="error">${esc(e.message)}</p><button id="retry-page">Try again</button>`);bind($('#retry-page').onclick=render);}
 }
 window.gameAPI=async (path,json)=>JSON.stringify(await api(path,JSON.parse(json)));
 let audioContext;
@@ -154,4 +156,149 @@ function extrasView(){
  const items={bird:['Clumsy Bird','Tap or Space to fly between pipes.'],platformer:['Pixel Platformer','Collect coins. Move with arrows and jump with Space, or use touch buttons.']};
  const selected=items[key];
  return shell('Arcade extras','Arcade',`<h1>More ways to play.</h1><p class="subtitle">Independent HTML5 games. Play here, inside Infinitrix.</p><div class="game-list">${Object.entries(items).map(([id,g])=>`<a class="game-item" href="/arcade?game=${id}" data-link><strong>${g[0]}</strong><span>${g[1]}</span></a>`).join('')}</div>${selected?`<h2>${selected[0]}</h2><p>${selected[1]} Sound starts off; enable it inside the game. Restart reloads the game.</p><a class="button" href="/arcade?game=${key}" data-link>Restart game</a><div class="vendor-wrap"><iframe title="${selected[0]}" src="/static/vendor/${key}/index.html" sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen" allowfullscreen></iframe></div>`:'<p>Choose a game to begin.</p>'}<p class="hint">These games do not submit scores to the API-game leaderboard. Platformer needs access to the jsDelivr engine CDN.</p><details><summary>Game credits and source</summary><p>Clumsy Bird by Ellison Leão, GPL-3.0. Platformer tutorial by the melonJS contributors, MIT code; included assets retain their own notices. Read THIRD_PARTY_GAMES.md in the project for credits, modifications, and source files.</p></details>`);
+}
+
+function shortsView(){
+  return shell('Media','Media',`
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:1rem;">
+      <div>
+        <h1>Media Hub</h1>
+        <p class="subtitle">Switch between randomized YouTube videos and random music tracks.</p>
+      </div>
+      <div style="display:flex;gap:0.5rem;">
+        <button id="tab-media-videos" class="button" type="button">Videos</button>
+        <button id="tab-media-sounds" class="button secondary" type="button">Music</button>
+        <button id="refresh-shorts" class="button" type="button">Randomize Feed</button>
+      </div>
+    </div>
+    <div id="media-videos-panel">
+      <div id="shorts-container"><div class="skeleton"></div><div class="skeleton short"></div></div>
+    </div>
+    <div id="media-sounds-panel" style="display:none;flex-direction:column;gap:1.25rem;max-width:720px;margin:0 auto;width:100%;">
+      <section style="width:100%;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.75rem;">
+          <div>
+            <h2 style="font-size:1.2rem;margin:0;color:#ff0000;">🎵 YouTube Music Tracks</h2>
+            <p id="music-active-title" class="muted small" style="margin:0.15rem 0 0;">Loading music track...</p>
+          </div>
+          <button id="music-random" class="button secondary" type="button">Random Track</button>
+        </div>
+        <div id="music-presets" style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.75rem;"></div>
+        <div style="border-radius:12px;overflow:hidden;background:#111827;padding:0.5rem;">
+          <iframe
+            id="music-frame"
+            style="border-radius:12px;width:100%;height:352px;border:none;background:#000;"
+            src="https://www.youtube.com/embed/JdFKzUuvoHU?enablejsapi=1"
+            title="Music Player"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowfullscreen>
+          </iframe>
+        </div>
+      </section>
+    </div>
+  `);
+}
+
+function renderShortMedia(v){
+  if(v.youtube_id){
+    return `<iframe src="https://www.youtube.com/embed/${esc(v.youtube_id)}?enablejsapi=1&autoplay=0&controls=1" title="${esc(v.title)}" style="width:100%;height:315px;border:none;border-radius:8px;background:#000;" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe>`;
+  }
+  return `<div class="empty">Unable to load YouTube player.</div>`;
+}
+
+function setupMediaTabs(){
+  const videosTab = document.getElementById('tab-media-videos');
+  const soundsTab = document.getElementById('tab-media-sounds');
+  const videosPanel = document.getElementById('media-videos-panel');
+  const soundsPanel = document.getElementById('media-sounds-panel');
+  const randomizeBtn = document.getElementById('refresh-shorts');
+
+  if(!videosTab || !soundsTab || !videosPanel || !soundsPanel) return;
+
+  videosTab.onclick = () => {
+    videosPanel.style.display = '';
+    soundsPanel.style.display = 'none';
+    videosTab.classList.remove('secondary');
+    soundsTab.classList.add('secondary');
+    if(randomizeBtn) randomizeBtn.style.display = '';
+  };
+
+  soundsTab.onclick = () => {
+    videosPanel.style.display = 'none';
+    soundsPanel.style.display = 'flex';
+    soundsTab.classList.remove('secondary');
+    videosTab.classList.add('secondary');
+    if(randomizeBtn) randomizeBtn.style.display = 'none';
+  };
+}
+
+async function loadRandomMusicTrack(autoplay = true) {
+  const frame = document.getElementById('music-frame');
+  const titleEl = document.getElementById('music-active-title');
+  if(!frame) return;
+
+  try {
+    const res = await fetch('/api/music/random?_=' + Date.now(), {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    const data = await res.json();
+    const track = data.track;
+    if(track && track.youtube_id){
+      const vid = encodeURIComponent(track.youtube_id);
+      const auto = autoplay ? '&autoplay=1' : '&autoplay=0';
+      frame.src = `https://www.youtube.com/embed/${vid}?enablejsapi=1${auto}`;
+      if(titleEl){
+        titleEl.textContent = `${track.title || 'Track'} (${track.tag || 'YouTube Music • Track'})`;
+      }
+    }
+  } catch(e) {
+    console.error('Failed to load random track:', e);
+  }
+}
+
+function setupMusicSection(){
+  const randomBtn = document.getElementById('music-random');
+  if(randomBtn){
+    randomBtn.onclick = () => loadRandomMusicTrack(true);
+  }
+  loadRandomMusicTrack(false);
+}
+
+async function initShortsFeed(){
+  setupMediaTabs();
+  setupMusicSection();
+
+  const container = document.getElementById('shorts-container');
+  const refreshBtn = document.getElementById('refresh-shorts');
+  if(refreshBtn){
+    refreshBtn.onclick = () => initShortsFeed();
+  }
+  if(!container) return;
+
+  container.innerHTML = '<div class="skeleton"></div><div class="skeleton short"></div>';
+  try{
+    const res = await fetch('/api/videos?_=' + Date.now(), {
+      credentials: 'same-origin',
+      cache: 'no-store'
+    });
+    const data = await res.json();
+    const videos = (data.videos || []).filter(v => Boolean(v.youtube_id)).slice(0, 3);
+    if(!videos.length){
+      container.innerHTML = '<div class="empty">No videos found.</div>';
+      return;
+    }
+    container.innerHTML = `
+      <div style="display:grid;gap:1.5rem;max-width:640px;margin:0 auto;">
+        ${videos.map(v => `
+          <article class="short-card" style="border-radius:12px;background:#111827;color:#fff;padding:0.75rem;">
+            ${renderShortMedia(v)}
+            <p style="margin-top:0.5rem;font-weight:600;">${esc(v.title)}</p>
+          </article>
+        `).join('')}
+      </div>
+    `;
+  }catch(e){
+    container.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+  }
 }
